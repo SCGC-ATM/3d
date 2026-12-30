@@ -106,7 +106,16 @@
   .phone.bare:not(.pop) #showAll { display: block; right: calc(12px + env(safe-area-inset-right)); bottom: calc(16px + env(safe-area-inset-bottom)); }
 
   /* ---- Phones: slim bar on top, weather sheet and play bar at the bottom ---- */
-  #moreBtn, #player, #siteSum { display: none; }
+  #moreBtn, #player, #siteSum, #tilt { display: none; }
+  .phone #tilt {
+    position: absolute; z-index: 4; right: calc(8px + env(safe-area-inset-right)); top: calc(138px + env(safe-area-inset-top)); width: 48px;
+    display: flex; flex-direction: column; border-radius: 24px; overflow: hidden; background: rgba(20, 24, 27, 0.92); box-shadow: 0 2px 8px rgba(0,0,0,.4);
+  }
+  #tilt button { height: 48px; padding: 0; border: 0; background: none; color: #eee; font: inherit; font-size: 15px; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  .phone #tilt button { touch-action: none; }
+  #tilt button:active { background: #2b7a3d; }
+  #tiltFlip { font-weight: 700; border-block: 1px solid #3a4045 !important; }
+  .phone.pop #tilt { display: none; }
   .phone { overscroll-behavior: none; }
   .phone button, .phone select, .phone input { touch-action: manipulation; }
   .phone #sliderDiv { display: none; }
@@ -157,6 +166,9 @@
     .phone #panel.open { max-height: calc(100% - 100px); overflow: auto; }
     .phone #site { left: auto; width: 330px; max-height: calc(100% - 96px); }
     .phone .esri-ui .esri-ui-top-left { top: 0; }
+    .phone #tilt { top: calc(8px + env(safe-area-inset-top)); right: calc(62px + env(safe-area-inset-right)); width: auto; flex-direction: row; }
+    .phone #tilt button { width: 48px; }
+    #tiltFlip { border-block: 0 !important; }
   }
 </style>
 </head>
@@ -195,6 +207,11 @@
 <button id="timeFold" class="fold" aria-expanded="true">Hide time bar</button>
 <button id="showAll">Show panels</button>
 <button id="popClose">Close pop-up</button>
+<div id="tilt" role="group" aria-label="Tilt the map">
+  <button id="tiltMore" aria-label="Tilt toward the horizon">&#9650;</button>
+  <button id="tiltFlip" aria-label="Switch between 3D and straight down">3D</button>
+  <button id="tiltLess" aria-label="Tilt toward straight down">&#9660;</button>
+</div>
 <div id="player">
   <button id="playBtn" aria-label="Play">&#9654;</button>
   <div id="playWrap"><input id="playRange" type="range" min="0" max="1" step="1" value="0" aria-label="Radar time"><div id="playEnds"><span></span><span></span><span></span></div></div>
@@ -1958,6 +1975,42 @@ require([
         btn.innerHTML = playing() ? "&#10074;&#10074;" : "&#9654;";
         btn.setAttribute("aria-label", playing() ? "Pause" : "Play");
       });
+      // Tilt buttons: tap for a step, hold to keep going. The middle one flips between 3D and straight down.
+      // The spot and zoom are remembered until the map is moved by hand, so tilting never creeps in or out.
+      let anchor = null;
+      reactiveUtils.when(() => view.interacting, () => { anchor = null; });
+      const tiltTo = (tilt, options) => {
+        anchor ??= { target: view.center.clone(), scale: view.scale };
+        return view.goTo({ ...anchor, heading: view.camera.heading, tilt }, options).catch(() => {});
+      };
+      const holdTilt = (id, dir) => {
+        const b = el(id);
+        let on = false, busy = false;
+        const run = async () => {
+          if (busy) return;
+          busy = true;
+          let tilt = view.camera.tilt, last = performance.now();
+          const first = Math.max(0, Math.min(80, tilt + dir * 7));
+          await tiltTo(first, { duration: 180 });
+          tilt = first; last = performance.now();
+          while (on) {
+            await new Promise((done) => requestAnimationFrame(done));
+            const t = performance.now();
+            tilt = Math.max(0, Math.min(80, tilt + dir * 30 * Math.min(0.2, (t - last) / 1000)));   // 30 degrees a second
+            last = t;
+            await tiltTo(tilt, { animate: false });
+          }
+          busy = false;
+        };
+        b.onpointerdown = (e) => { e.preventDefault(); if (on) return; on = true; b.setPointerCapture?.(e.pointerId); run(); };
+        b.onpointerup = b.onpointercancel = b.onlostpointercapture = () => { on = false; };
+        b.oncontextmenu = (e) => e.preventDefault();
+      };
+      holdTilt("tiltMore", 1);
+      holdTilt("tiltLess", -1);
+      el("tiltFlip").onclick = () => tiltTo(view.camera.tilt > 15 ? 0 : 65, { duration: 900 });
+      reactiveUtils.watch(() => view.camera?.tilt > 15, (tilted) => { el("tiltFlip").textContent = tilted ? "2D" : "3D"; }, { initial: true });
+
       el("moreBtn").onclick = () => {
         const open = el("panel").classList.toggle("open");
         el("moreBtn").textContent = open ? "Close" : "Layers";
