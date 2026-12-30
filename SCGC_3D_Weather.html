@@ -39,8 +39,9 @@
     box-shadow: 0 2px 10px rgba(0,0,0,.4); font-size: 13px;
   }
   #siteTop { display: flex; gap: 6px; }
-  #sitePick { flex: 1; min-width: 0; }
-  #sitePick, #siteHide, #siteTabs button {
+  #sitePick, #countyPick { flex: 1; min-width: 0; }
+  #sitePick[hidden], #countyPick[hidden] { display: none; }
+  #sitePick, #countyPick, #siteHide, #siteTabs button {
     min-height: 32px; border: 1px solid #555; border-radius: 5px; background: #222; color: #eee; font: inherit; cursor: pointer;
   }
   #siteHide { padding: 0 10px; }
@@ -57,6 +58,16 @@
   #siteBody .big { font-size: 22px; font-weight: 600; color: #fff; margin: 0 0 6px; }
   #siteBody .wet { font-weight: 600; color: #7db8ea; }
   #siteBody .warn { color: #f2b65a; }
+  #siteBody h3 { margin: 12px 0 4px; font-size: 13px; font-weight: 600; }
+  #siteBody h3:first-child { margin-top: 0; }
+  #siteBody .period { padding: 7px 0; border-top: 1px solid #34393d; line-height: 1.4; }
+  #siteBody .period:first-child { border-top: 0; padding-top: 0; }
+  #siteBody .period b { display: block; }
+  #siteBody .fire { font-size: 12px; }
+  #siteBody .fire th { padding: 3px 0 3px 6px; text-align: right; font-weight: 600; vertical-align: bottom; }
+  #siteBody .fire td { padding-left: 6px; }
+  #siteBody .fire td:first-child { padding-left: 0; color: #b4babd; }
+  #siteBody .poor { color: #ff8a80; font-weight: 700; }
   #signIn {
     position: absolute; inset: 0; z-index: 20; display: flex; flex-direction: column; align-items: center; justify-content: center;
     gap: 10px; background: #14181b; text-align: center; padding: 20px;
@@ -92,10 +103,12 @@
   <button id="labelBtn" class="water-toggle on" aria-pressed="true">Field labels</button>
 </div>
 <div id="site" style="display:none">
-  <div id="siteTop"><select id="sitePick" aria-label="Site"></select><button id="siteHide">Hide</button></div>
+  <div id="siteTop"><select id="sitePick" aria-label="Site"></select><select id="countyPick" aria-label="County" hidden></select><button id="siteHide">Hide</button></div>
   <div id="siteTabs" role="tablist">
     <button role="tab" data-tab="now" aria-selected="true">Now</button>
     <button role="tab" data-tab="forecast" aria-selected="false">Forecast</button>
+    <button role="tab" data-tab="nws" aria-selected="false">NWS</button>
+    <button role="tab" data-tab="fire" aria-selected="false">Fire</button>
   </div>
   <div id="siteBody"></div>
 </div>
@@ -131,6 +144,12 @@ const CONFIG = {
   sitesItemId: "fe7a02ffd02d42f09e291ea528e62572",         // scgc_sites_rainfall: rain, temperature and wind now
   siteForecastItemId: "724df89dd22944e98f42ab278112d779",  // SCGC_Site_Forecast: next 7 days
   startSite: "SCGC Yard",
+
+  // ---- National Weather Service daily forecast and fire weather (same table the dashboard uses) ----
+  nwsTableTitle: "NWS Forecast",   // found by this title in the portal
+  nwsItemId: "",                   // or paste the table's item id here to skip the search
+  startCounty: "Palm Beach",
+  poorDispersion: 20,              // dispersion index at or below this shows in red
 
   refreshMinutes: 5,       // check NOAA for new frames this often
   // Area turned into 3D storm columns (lon/lat). Default: Lake O + EAA + coasts.
@@ -197,7 +216,7 @@ const RADAR = Array.from({ length: RADAR_HEX.length / 6 }, (_, i) =>
 const PALETTE = Array.from({ length: 14 }, (_, i) => [5 + i * 5, RADAR[(5 + i * 5) * 2]]);
 
 require([
-  "esri/config", "esri/identity/OAuthInfo", "esri/identity/IdentityManager",
+  "esri/config", "esri/identity/OAuthInfo", "esri/portal/Portal", "esri/identity/IdentityManager",
   "esri/WebScene", "esri/views/SceneView", "esri/layers/ImageryLayer",
   "esri/layers/GraphicsLayer", "esri/Graphic", "esri/widgets/TimeSlider",
   "esri/request", "esri/core/reactiveUtils",
@@ -206,7 +225,7 @@ require([
   "esri/geometry/Mesh", "esri/geometry/support/MeshComponent", "esri/geometry/support/MeshMaterial",
   "esri/layers/FeatureLayer",
   "esri/views/3d/webgl/RenderNode", "esri/views/3d/webgl", "esri/layers/BaseTileLayer"
-], (esriConfig, OAuthInfo, IdentityManager, WebScene, SceneView, ImageryLayer,
+], (esriConfig, OAuthInfo, Portal, IdentityManager, WebScene, SceneView, ImageryLayer,
     GraphicsLayer, Graphic, TimeSlider, esriRequest, reactiveUtils,
     SunnyWeather, CloudyWeather, RainyWeather,
     Mesh, MeshComponent, MeshMaterial, FeatureLayer, RenderNode, webgl, BaseTileLayer) => {
@@ -1575,7 +1594,7 @@ require([
     let sitesNow = new Map(), sitesNext = new Map(), sitePicked = null, siteTab = "now", siteErr = {};
     let nowLayer = null, nextLayer = null;
     function setSiteOpen(open) { $site.classList.toggle("closed", !open); el("siteHide").textContent = open ? "Hide" : "Show"; }
-    setSiteOpen(window.innerWidth > 600);
+    setSiteOpen(window.innerWidth > 700);
     el("siteHide").onclick = () => setSiteOpen($site.classList.contains("closed"));
     document.querySelectorAll("#siteTabs button").forEach((b) => {
       b.onclick = () => {
@@ -1613,11 +1632,80 @@ require([
       drawSite();
     }
 
+    // ---- National Weather Service: daily forecast and fire weather, by county ----
+    let nwsLayer = null, nwsRows = [], nwsErr = false, county = null;
+    async function findNwsTable() {
+      const portal = new Portal({ url: CONFIG.portalUrl });
+      await portal.load();
+      const want = (t) => String(t).toLowerCase().replace(/[_\s]+/g, " ").trim();
+      const res = await portal.queryItems({ query: CONFIG.nwsItemId ? `id:${CONFIG.nwsItemId}` : `title:"${CONFIG.nwsTableTitle}" AND type:"Feature Service"`, num: 50 });
+      const items = res.results.filter((i) => i.url && (CONFIG.nwsItemId || want(i.title) === want(CONFIG.nwsTableTitle)));
+      for (const item of items) {
+        const t = new FeatureLayer({ url: /\/\d+$/.test(item.url) ? item.url : item.url.replace(/\/$/, "") + "/0" });
+        try {
+          await t.load();
+          const have = new Set(t.fields.map((f) => f.name.toLowerCase()));
+          if (["kind", "county", "period", "forecast", "mixing_hgt_ft"].every((f) => have.has(f))) return t;
+        } catch (e) { console.warn("Skipped", item.title, e); }
+      }
+      throw new Error(`No table titled "${CONFIG.nwsTableTitle}" is shared with this login`);
+    }
+    async function loadNws() {
+      try {
+        nwsLayer ??= await findNwsTable();
+        const res = await nwsLayer.queryFeatures({ where: "1=1", outFields: ["*"], returnGeometry: false });
+        nwsRows = res.features.map((f) => Object.fromEntries(Object.entries(f.attributes).map(([k, v]) => [k.toLowerCase(), v])))
+          .sort((a, b) => a.seq - b.seq);
+        nwsErr = false;
+        const list = [...new Set(nwsRows.map((x) => x.county).filter(Boolean))].sort();
+        if (!list.includes(county)) county = list.includes(CONFIG.startCounty) ? CONFIG.startCounty : list[0] ?? null;
+        el("countyPick").replaceChildren(...list.map((c) => new Option(c + " County", c)));
+        el("countyPick").value = county;
+      } catch (e) { console.error("NWS forecast failed", e); nwsErr = true; }
+      if (siteTab === "nws" || siteTab === "fire") drawSite();
+    }
+    el("countyPick").onchange = (e) => { county = e.target.value; drawSite(); };
+    const has = (v) => v !== null && v !== undefined && String(v).trim() !== "";
+    function drawNws(body) {
+      const rows = nwsRows.filter((x) => x.county === county && x.kind === (siteTab === "nws" ? "Forecast" : "Fire weather")
+        && (siteTab === "nws" ? has(x.forecast) : has(x.period)));
+      if (!rows.length) return void body.append(node("p", nwsErr
+        ? "The NWS table could not be loaded. Check that NWS Forecast is shared with you." : nwsRows.length ? "Nothing from the NWS for this county right now." : "Loading\u2026", nwsErr ? "warn" : ""));
+      const issued = [...new Set(rows.map((x) => x.issued).filter(has))].join("; ");
+      const old = nwsErr ? " Could not refresh just now; showing the last copy." : "";
+      if (siteTab === "nws") {
+        for (const x of rows) { const d = node("div", undefined, "period"); d.append(node("b", x.period), x.forecast); body.append(d); }
+        body.append(node("p", `National Weather Service${issued ? ", issued " + issued : ""}.${old}`));
+        return;
+      }
+      const LINES = [["Dispersion", "dispersion"], ["Mixing height (ft)", "mixing_hgt_ft"], ["Transport wind", "transport_wind"], ["20 ft wind, AM", "wind_20ft_am"],
+        ["20 ft wind, PM", "wind_20ft_pm"], ["Humidity %", "rh_pct"], ["Temperature", "temp_f"], ["Rain chance %", "precip_chance"], ["Thunder chance %", "thunder_chance"], ["LVORI (fog/smoke)", "lvori"], ["Sky", "sky"]];
+      for (const area of [...new Set(rows.map((x) => x.area))]) {
+        const cols = rows.filter((x) => x.area === area), t = node("table", undefined, "fire"), head = node("tr");
+        head.append(node("th", ""), ...cols.map((x) => node("th", x.period)));
+        t.append(head);
+        for (const [label, key] of LINES) {
+          if (!cols.some((x) => has(x[key]))) continue;
+          const tr = node("tr"); tr.append(node("td", label));
+          for (const x of cols) {
+            const n = has(x.dispersion_num) ? Number(x.dispersion_num) : NaN;
+            tr.append(node("td", has(x[key]) ? String(x[key]) : "\u2013", key === "dispersion" && n <= CONFIG.poorDispersion ? "poor" : ""));
+          }
+          t.append(tr);
+        }
+        body.append(node("h3", area), t);
+      }
+      body.append(node("p", `Red = dispersion ${CONFIG.poorDispersion} or less. Winds in mph. National Weather Service fire weather forecast${issued ? ", issued " + issued : ""}.${old}`));
+    }
+
     const node = (tag, text, cls) => { const n = document.createElement(tag); if (text !== undefined) n.textContent = text; if (cls) n.className = cls; return n; };
     const inch = (v) => v == null ? "\u2013" : Number(v).toFixed(2) + '"', deg = (v) => v == null ? "\u2013" : Math.round(v) + "\u00b0";
     function drawSite() {
       const body = el("siteBody"), a = sitesNow.get(sitePicked), f = sitesNext.get(sitePicked);
       body.replaceChildren();
+      const byCounty = siteTab === "nws" || siteTab === "fire";
+      el("sitePick").hidden = byCounty; el("countyPick").hidden = !byCounty;
+      if (byCounty) return drawNws(body);
       const table = node("table"), row = (...cells) => { const tr = node("tr"); tr.append(...cells); table.append(tr); };
       if (siteTab === "now") {
         if (!a) return void body.append(node("p", siteErr.now ? "Site weather could not be loaded. Check that the layer is shared with you." : "No current weather for this site.", "warn"));
@@ -1641,7 +1729,8 @@ require([
       }
     }
     function pickSite(id, fly) {
-      sitePicked = id; el("sitePick").value = id; setSiteOpen(true); drawSite();
+      sitePicked = id; el("sitePick").value = id; setSiteOpen(true);
+      if (siteTab === "nws" || siteTab === "fire") document.querySelector('#siteTabs [data-tab="now"]').click(); else drawSite();
       const a = sitesNow.get(id) || sitesNext.get(id);
       if (fly && a) view.goTo({ center: [a.lon, a.lat], tilt: view.camera.tilt, heading: view.camera.heading }).catch(() => {});
     }
@@ -1658,8 +1747,8 @@ require([
       const hit = all.reduce((x, y) => Math.hypot(y.lon - lon, y.lat - lat) < Math.hypot(x.lon - lon, x.lat - lat) ? y : x);
       pickSite(String(hit.scgc_id), false);
     });
-    loadSites();
-    setInterval(loadSites, CONFIG.refreshMinutes * 60e3);
+    loadSites(); loadNws();
+    setInterval(() => { loadSites(); loadNws(); }, CONFIG.refreshMinutes * 60e3);
 
     // ---------- Field labels, and no pop-ups on fields ----------
     const hasFieldName = (l) => l.fields?.some((f) => f.name.toUpperCase() === "FIELD_NAME");
