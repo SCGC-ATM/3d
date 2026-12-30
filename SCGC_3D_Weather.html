@@ -2,7 +2,9 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-title" content="SCGC Weather">
+<meta name="theme-color" content="#14181b">
 <title>SCGC 3D Weather</title>
 <link rel="stylesheet" href="https://js.arcgis.com/4.31/esri/themes/dark/main.css">
 <script src="https://js.arcgis.com/4.31/"></script>
@@ -26,6 +28,7 @@
   .ticks { display: flex; justify-content: space-between; font-size: 10px; color: #aaa; }
   #frameTime { font-size: 14px; font-weight: 600; margin-top: 8px; }
   #status { font-size: 11px; color: #aaa; margin-top: 2px; min-height: 14px; }
+  #missing { font-size: 11.5px; color: #f2b65a; margin-top: 4px; line-height: 1.35; }
   .water-toggle {
     width: 100%; margin-top: 8px; padding: 6px; border: 1px solid #555; background: #222;
     color: #ddd; border-radius: 5px; cursor: pointer; font-size: 12px;
@@ -83,12 +86,84 @@
     #site { top: auto; bottom: 178px; right: 8px; left: 8px; width: auto; max-height: 45vh; overflow: auto; }
     #sliderDiv { left: 4px; right: 4px; bottom: 16px; }
   }
+  /* ---- Collapse buttons, and making room for map pop-ups ---- */
+  #radarHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+  #panel #radarHead h1 { margin: 0; }
+  .fold { min-height: 30px; padding: 0 10px; border: 1px solid #555; border-radius: 5px; background: #222; color: #eee; font: inherit; font-size: 13px; cursor: pointer; }
+  #panel.mini > :not(#radarHead):not(#legend):not(#frameTime):not(#missing) { display: none; }
+  #panel.mini { width: 210px; }
+  #timeFold { position: absolute; z-index: 5; right: 12px; bottom: 114px; background: rgba(20, 22, 24, 0.88); }
+  #timeFold.off { bottom: 24px; }
+  #sliderDiv.off { display: none; }
+  #hideAll, #showAll, #popClose { display: none; }
+  #popClose, #showAll { position: absolute; z-index: 8; min-height: 48px; padding: 0 22px; border: 1px solid #3fa356; border-radius: 24px; background: #2b7a3d; color: #fff; font: inherit; font-size: 16px; font-weight: 600; cursor: pointer; box-shadow: 0 2px 10px rgba(0,0,0,.5); }
+  #popClose { left: 50%; transform: translateX(-50%); top: calc(12px + env(safe-area-inset-top)); }
+  .pop.small #popClose { display: block; }
+  .pop.small #panel, .pop.small #site, .pop.small #sliderDiv, .pop.small #timeFold, .pop.small #player { display: none !important; }
+  .phone #radarHead, .phone #timeFold { display: none; }
+  .phone #panel > #hideAll { order: -2; width: 44px; display: block; min-height: 44px; padding: 0; font-size: 17px; }
+  .phone.bare #panel, .phone.bare #site, .phone.bare #player { display: none !important; }
+  .phone.bare:not(.pop) #showAll { display: block; right: calc(12px + env(safe-area-inset-right)); bottom: calc(16px + env(safe-area-inset-bottom)); }
+
+  /* ---- Phones: slim bar on top, weather sheet and play bar at the bottom ---- */
+  #moreBtn, #player, #siteSum { display: none; }
+  .phone { overscroll-behavior: none; }
+  .phone button, .phone select, .phone input { touch-action: manipulation; }
+  .phone #sliderDiv { display: none; }
+  .phone #panel {
+    top: calc(8px + env(safe-area-inset-top)); left: calc(8px + env(safe-area-inset-left)); right: calc(8px + env(safe-area-inset-right));
+    max-width: none; padding: 8px 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 14px;
+  }
+  .phone #panel > * { width: 100%; margin: 0; box-sizing: border-box; }
+  .phone #frameTime { order: -3; width: auto; flex: 1; font-size: 15px; white-space: nowrap; }
+  .phone #moreBtn { order: -2; width: auto; display: block; min-height: 44px; padding: 0 14px; border: 1px solid #555; border-radius: 6px; background: #222; color: #eee; font: inherit; }
+  .phone #legend { order: -1; height: 6px; }
+  .phone .ticks { order: -1; }
+  .phone #panel.ready:not(.open) > :not(#frameTime):not(#moreBtn):not(#hideAll):not(#legend):not(#missing) { display: none; }
+  .phone .modes button, .phone .water-toggle { min-height: 44px; font-size: 14px; }
+  .phone .ticks, .phone #status, .phone #waterStatus, .phone #missing { font-size: 12.5px; }
+  .phone .esri-ui .esri-ui-top-left { top: calc(84px + env(safe-area-inset-top)); left: auto; right: 0; }
+  .phone #player {
+    position: absolute; z-index: 6; left: 0; right: 0; bottom: 0; display: flex; align-items: center; gap: 12px;
+    padding: 6px calc(16px + env(safe-area-inset-right)) calc(6px + env(safe-area-inset-bottom)) calc(10px + env(safe-area-inset-left)); background: rgba(20, 24, 27, 0.94);
+  }
+  #playBtn { flex: none; width: 48px; height: 48px; border: 1px solid #3fa356; border-radius: 50%; background: #2b7a3d; color: #fff; font-size: 17px; line-height: 1; padding: 0; }
+  #playWrap { flex: 1; min-width: 0; }
+  #playRange { -webkit-appearance: none; appearance: none; display: block; width: 100%; height: 34px; margin: 0; background: transparent; }
+  #playRange::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: linear-gradient(90deg, #7db8ea var(--now, 50%), #f2b65a var(--now, 50%)); }
+  #playRange::-moz-range-track { height: 6px; border-radius: 3px; background: linear-gradient(90deg, #7db8ea var(--now, 50%), #f2b65a var(--now, 50%)); }
+  #playRange::-webkit-slider-thumb { -webkit-appearance: none; width: 26px; height: 26px; margin-top: -10px; border-radius: 50%; background: #fff; border: 0; }
+  #playRange::-moz-range-thumb { width: 26px; height: 26px; border-radius: 50%; background: #fff; border: 0; }
+  #playEnds { position: relative; height: 16px; font-size: 12px; color: #b4babd; }
+  #playEnds span { position: absolute; }
+  #playEnds span:last-child { right: 0; }
+  .phone #site {
+    top: auto; width: auto; left: calc(8px + env(safe-area-inset-left)); right: calc(8px + env(safe-area-inset-right)); bottom: calc(78px + env(safe-area-inset-bottom));
+    max-height: 52vh; padding: 8px 10px; font-size: 15px; background: rgba(20, 24, 27, 0.94);
+  }
+  .phone #site.closed { padding: 0; }
+  .phone #site.closed #siteTop { display: none; }
+  .phone #site.closed #siteSum { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; padding: 6px 12px; border: 0; background: none; color: #eee; font: inherit; text-align: left; }
+  #siteSum b { font-size: 20px; }
+  #siteSum span { flex: 1; min-width: 0; font-size: 13px; line-height: 1.35; color: #cdd2d5; }
+  #siteSum::after { content: "\25B2"; font-size: 11px; color: #9aa3a8; }
+  .phone #sitePick, .phone #countyPick { font-size: 16px; }
+  .phone #sitePick, .phone #countyPick, .phone #siteHide, .phone #siteTabs button { min-height: 44px; }
+  .phone #siteTop { position: sticky; top: -8px; z-index: 1; background: #14181b; padding: 2px 0; }
+  .phone #siteBody small, .phone #siteBody p { font-size: 13px; }
+  .phone #siteBody .fire { font-size: 13px; }
+  @media (max-height: 500px) {
+    .phone #panel { right: auto; width: 300px; }
+    .phone #panel.open { max-height: calc(100% - 100px); overflow: auto; }
+    .phone #site { left: auto; width: 330px; max-height: calc(100% - 96px); }
+    .phone .esri-ui .esri-ui-top-left { top: 0; }
+  }
 </style>
 </head>
 <body>
 <div id="viewDiv"></div>
 <div id="panel">
-  <h1>Radar</h1>
+  <div id="radarHead"><h1>Radar</h1><button id="radarFold" class="fold" aria-expanded="true">Hide</button></div>
   <div class="modes">
     <button data-mode="flat">Flat</button>
     <button data-mode="3d">3D storms</button>
@@ -97,12 +172,16 @@
   <div id="legend"></div>
   <div class="ticks"><span>Light</span><span>Moderate</span><span>Heavy</span><span>Severe</span></div>
   <div id="frameTime">Loading…</div>
+  <button id="moreBtn" aria-expanded="false">Layers</button>
+  <button id="hideAll" class="fold" aria-label="Hide all panels">&#10005;</button>
   <div id="status"></div>
+  <div id="missing" hidden></div>
   <button id="waterBtn" class="water-toggle on">Standing water ≥ 1 in</button>
   <div id="waterStatus"></div>
   <button id="labelBtn" class="water-toggle on" aria-pressed="true">Field labels</button>
 </div>
 <div id="site" style="display:none">
+  <button id="siteSum" aria-label="Show weather"></button>
   <div id="siteTop"><select id="sitePick" aria-label="Site"></select><select id="countyPick" aria-label="County" hidden></select><button id="siteHide">Hide</button></div>
   <div id="siteTabs" role="tablist">
     <button role="tab" data-tab="now" aria-selected="true">Now</button>
@@ -113,6 +192,13 @@
   <div id="siteBody"></div>
 </div>
 <div id="sliderDiv"></div>
+<button id="timeFold" class="fold" aria-expanded="true">Hide time bar</button>
+<button id="showAll">Show panels</button>
+<button id="popClose">Close pop-up</button>
+<div id="player">
+  <button id="playBtn" aria-label="Play">&#9654;</button>
+  <div id="playWrap"><input id="playRange" type="range" min="0" max="1" step="1" value="0" aria-label="Radar time"><div id="playEnds"><span></span><span></span><span></span></div></div>
+</div>
 <div id="signIn" hidden>
   <h2>SCGC 3D Weather</h2>
   <button id="signInBtn">Sign in</button>
@@ -204,8 +290,22 @@ const CONFIG = {
   hideRowsInWater: false,  // true = hide cane rows on flooded fields (open water instead)
   waterDepthM: 0.5,        // water surface height above ground, 1–2 in fields (exaggerated so it shows)
   deepWaterDepthM: 1.0,    // water surface height, 2+ in fields
-  playRateMs: 700
+  playRateMs: 700,
+  showCaneRows: true,
+
+  // ---- Phones use these in place of the settings above (lighter and faster) ----
+  phone: {
+    quality: "low", gridCells: 120, cloudDetail: "low", maxRainStreaks: 8000,
+    frameEveryMin: 10, forecastStepMin: 30, playRateMs: 900,
+    showCaneRows: false          // 749,000 rows are too much for most phones
+  }
 };
+// Phones are detected by touch and screen size. Add ?mobile=1 or ?mobile=0 to the address to force it.
+const PHONE = (() => {
+  const force = new URLSearchParams(location.search).get("mobile");
+  return force ? force === "1" : matchMedia("(pointer: coarse)").matches && Math.min(window.innerWidth, window.innerHeight) <= 600;
+})();
+if (PHONE) { Object.assign(CONFIG, CONFIG.phone); document.body.classList.add("phone"); }
 /* =========================================================== */
 
 // Exact National Weather Service radar colors, 0 to 75 dBZ in half steps. Both the live
@@ -268,12 +368,38 @@ require([
           (e) => { $frame.textContent = "Sign-in failed"; setStatus(e.message); });
 
   async function start() {
+    const who = IdentityManager.findCredential(sharing)?.userId || "this login";
     const scene = new WebScene({ portalItem: { id: CONFIG.sceneItemId } });
+    setStatus("Opening the 3D scene\u2026");
+    try { await scene.load(); }
+    catch (e) {
+      console.error("Scene failed to load", e);
+      $frame.textContent = "Can't open the 3D scene";
+      setStatus(`Weather_Scene may not be shared with ${who}. Ask for it to be shared, then refresh. (${e.details?.httpStatus || e.message || e.name})`);
+      return;
+    }
+    if (!CONFIG.showCaneRows) {
+      await Promise.all(scene.allLayers.toArray().filter((l) => l.type === "feature").map((l) => l.load().then(() => {
+        if (l.geometryType === "polyline" && l.fields.some((f) => f.name.toUpperCase() === "FIELD_NAME")) l.visible = false;
+      }, () => {})));
+    }
+    setStatus("Loading the map. The first time can take a minute or two.");
     const view = new SceneView({
       container: "viewDiv", map: scene, qualityProfile: CONFIG.quality,
-      ui: { components: ["zoom", "compass", "navigation-toggle"] }
+      ui: { components: PHONE ? ["compass"] : ["zoom", "compass", "navigation-toggle"] }
     });
-    await view.when();
+    try { await view.when(); }
+    catch (e) {
+      console.error("3D view failed", e);
+      $frame.textContent = "3D won't start on this computer";
+      setStatus("The browser's graphics (WebGL2) may be turned off. Update Chrome or Edge, or turn on hardware acceleration in its settings.");
+      return;
+    }
+    // Name any scene layers this login can't open, so missing pieces are easy to explain
+    Promise.all(scene.allLayers.toArray().filter((l) => l.type !== "group").map((l) => l.load().then(() => null, () => l.title || "unnamed layer"))).then((bad) => {
+      const names = bad.filter(Boolean);
+      if (names.length) { const m = document.getElementById("missing"); m.textContent = `Could not open for ${who}: ${names.join(", ")}`; m.hidden = false; }
+    });
 
     // Hide any radar layer already saved in the scene; this page runs its own.
     scene.allLayers.forEach((l) => {
@@ -1040,7 +1166,7 @@ require([
         gl.drawArrays(gl.TRIANGLES, 0, 3);
         gl.bindTexture(gl.TEXTURE_2D, null); gl.bindVertexArray(null); gl.useProgram(null);
         if (mix < 1) this.requestRender();
-        else if (!this.drift) this.drift = setTimeout(() => { this.drift = 0; this.requestRender(); }, 170);   // slow drift
+        else if (!this.drift) this.drift = setTimeout(() => { this.drift = 0; this.requestRender(); }, PHONE ? 400 : 170);   // slow drift
       },
       program(gl, vs, fs) {
         const sh = (type, src) => {
@@ -1436,6 +1562,7 @@ require([
 
     // ---------- Show a frame ----------
     let shownTime = null;
+    let syncPlayer = () => {};
     async function showFrame(t) {
       if (!frames.length) return;
       // snap to nearest real frame
@@ -1454,6 +1581,8 @@ require([
         $frame.textContent = clock + (t === latestObs ? "  (now)" : "");
         $frame.style.color = "";
       }
+      document.getElementById("panel").classList.add("ready");
+      syncPlayer();
       updateFlat();
       try {
         const f = await buildFrame(t);
@@ -1554,6 +1683,7 @@ require([
       }
       const runTxt = hrrrInit ? ` · forecast run ${new Date(hrrrInit).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : "";
       setStatus(`${useBackup ? "NOAA radar is behind, using backup · " : ""}${t.length} past + ${f.length} forecast frames · updated ${new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}${runTxt}`);
+      syncPlayer();
       prefetch();
     }
 
@@ -1594,7 +1724,8 @@ require([
     let sitesNow = new Map(), sitesNext = new Map(), sitePicked = null, siteTab = "now", siteErr = {};
     let nowLayer = null, nextLayer = null;
     function setSiteOpen(open) { $site.classList.toggle("closed", !open); el("siteHide").textContent = open ? "Hide" : "Show"; }
-    setSiteOpen(window.innerWidth > 700);
+    setSiteOpen(!PHONE && window.innerWidth > 700);
+    el("siteSum").onclick = () => setSiteOpen(true);
     el("siteHide").onclick = () => setSiteOpen($site.classList.contains("closed"));
     document.querySelectorAll("#siteTabs button").forEach((b) => {
       b.onclick = () => {
@@ -1702,6 +1833,8 @@ require([
     const inch = (v) => v == null ? "\u2013" : Number(v).toFixed(2) + '"', deg = (v) => v == null ? "\u2013" : Math.round(v) + "\u00b0";
     function drawSite() {
       const body = el("siteBody"), a = sitesNow.get(sitePicked), f = sitesNext.get(sitePicked);
+      el("siteSum").replaceChildren(node("b", a ? deg(a.temp_now_f) : ""), node("span", !a ? "Weather and forecasts"
+        : `${a.scgc_id} \u00b7 wind ${a.wind_mph == null ? "\u2013" : `${a.wind_dir || ""} ${Math.round(a.wind_mph)}`} \u00b7 rain today ${inch(a.rain_today_in)}`));
       body.replaceChildren();
       const byCounty = siteTab === "nws" || siteTab === "fire";
       el("sitePick").hidden = byCounty; el("countyPick").hidden = !byCounty;
@@ -1739,9 +1872,22 @@ require([
     const siteDots = scene.allLayers.filter((l) => [CONFIG.sitesItemId, CONFIG.siteForecastItemId].includes(l.portalItem?.id));
     siteDots.forEach((l) => { l.popupEnabled = false; });
     view.on("click", async (ev) => {
-      const { results } = await view.hitTest(ev, { include: siteDots.toArray() }).catch(() => ({ results: [] }));
-      const g = results.find((x) => x.graphic?.geometry)?.graphic.geometry;
-      if (!g) return;
+      const { results } = await view.hitTest(ev).catch(() => ({ results: [] }));
+      let g = results.find((x) => x.graphic?.geometry && siteDots.includes(x.graphic.layer))?.graphic.geometry;
+      const other = results.some((x) => x.graphic?.layer?.geometryType === "point" && x.graphic.layer.popupEnabled && !siteDots.includes(x.graphic.layer));
+      if (other && !g) return;                            // a gauge was tapped: let its pop-up have the screen
+      if (!g && PHONE) {                                  // fingers are bigger than dots: take the closest one nearby
+        let best = 30;
+        for (const s of (sitesNow.size ? sitesNow : sitesNext).values()) {
+          const q = view.toScreen({ type: "point", longitude: s.lon, latitude: s.lat }), d = q ? Math.hypot(q.x - ev.x, q.y - ev.y) : 99;
+          if (d < best) { best = d; g = { longitude: s.lon, latitude: s.lat }; }
+        }
+      }
+      if (!g) {                                           // tapping the open map puts the phone panels away
+        if (PHONE) { setSiteOpen(false); if (el("panel").classList.contains("open")) el("moreBtn").click(); }
+        return;
+      }
+      if (results.length) closePopup();
       const lon = g.longitude, lat = g.latitude, all = [...(sitesNow.size ? sitesNow : sitesNext).values()];
       if (!all.length) return;
       const hit = all.reduce((x, y) => Math.hypot(y.lon - lon, y.lat - lat) < Math.hypot(x.lon - lon, x.lat - lat) ? y : x);
@@ -1749,6 +1895,78 @@ require([
     });
     loadSites(); loadNws();
     setInterval(() => { loadSites(); loadNws(); }, CONFIG.refreshMinutes * 60e3);
+
+    // ---------- Collapse buttons ----------
+    const setRadarOpen = (open) => {
+      el("panel").classList.toggle("mini", !open);
+      el("radarFold").textContent = open ? "Hide" : "Show";
+      el("radarFold").setAttribute("aria-expanded", String(open));
+    };
+    el("radarFold").onclick = () => setRadarOpen(el("panel").classList.contains("mini"));
+    el("timeFold").onclick = () => {
+      const off = el("sliderDiv").classList.toggle("off");
+      el("timeFold").classList.toggle("off", off);
+      el("timeFold").textContent = off ? "Show time bar" : "Hide time bar";
+      el("timeFold").setAttribute("aria-expanded", String(!off));
+    };
+    el("hideAll").onclick = () => document.body.classList.add("bare");
+    el("showAll").onclick = () => document.body.classList.remove("bare");
+    if (!PHONE && window.innerHeight < 520) setRadarOpen(false);
+
+    // A map pop-up gets the screen to itself: on small screens the panels step aside and a big
+    // Close button shows; on larger ones the two side panels fold up and come back afterwards.
+    let wereOpen = null;
+    const closePopup = () => { if (view.closePopup) view.closePopup(); else view.popup?.close?.(); };
+    el("popClose").onclick = closePopup;
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePopup(); });
+    reactiveUtils.watch(() => !!view.popup?.visible, (open) => {
+      document.body.classList.toggle("pop", open);
+      document.body.classList.toggle("small", PHONE || view.width < 700 || view.height < 480);
+      if (PHONE) return;
+      if (open && !wereOpen) {
+        wereOpen = { radar: !el("panel").classList.contains("mini"), site: !$site.classList.contains("closed") };
+        setRadarOpen(false); setSiteOpen(false);
+      } else if (!open && wereOpen) {
+        if (wereOpen.radar) setRadarOpen(true);
+        if (wereOpen.site) setSiteOpen(true);
+        wereOpen = null;
+      }
+    });
+
+    // ---------- Phone controls ----------
+    if (PHONE) {
+      const range = el("playRange"), btn = el("playBtn"), ends = el("playEnds").children;
+      const playing = () => slider.viewModel.state === "playing";
+      const hour = (t) => new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+      syncPlayer = () => {
+        if (!frames.length) return;
+        range.max = frames.length - 1;
+        range.value = Math.max(0, frames.indexOf(shownTime));
+        range.setAttribute("aria-valuetext", $frame.textContent);
+        const now = Math.max(0, frames.indexOf(latestObs)) / Math.max(1, frames.length - 1) * 100;
+        range.style.setProperty("--now", now + "%");
+        ends[0].textContent = hour(frames[0]); ends[2].textContent = hour(frames[frames.length - 1]);
+        ends[1].textContent = "Now"; ends[1].style.left = `calc(${now}% - 12px)`;
+      };
+      range.oninput = () => {
+        if (playing()) slider.stop();
+        const t = new Date(frames[+range.value]);
+        slider.timeExtent = { start: t, end: t };
+      };
+      btn.onclick = () => playing() ? slider.stop() : slider.play();
+      reactiveUtils.watch(() => slider.viewModel.state, () => {
+        btn.innerHTML = playing() ? "&#10074;&#10074;" : "&#9654;";
+        btn.setAttribute("aria-label", playing() ? "Pause" : "Play");
+      });
+      el("moreBtn").onclick = () => {
+        const open = el("panel").classList.toggle("open");
+        el("moreBtn").textContent = open ? "Close" : "Layers";
+        el("moreBtn").setAttribute("aria-expanded", String(open));
+        if (open) setSiteOpen(false);
+      };
+      document.addEventListener("visibilitychange", () => { if (document.hidden && playing()) slider.stop(); });   // save battery
+      syncPlayer();
+    }
 
     // ---------- Field labels, and no pop-ups on fields ----------
     const hasFieldName = (l) => l.fields?.some((f) => f.name.toUpperCase() === "FIELD_NAME");
@@ -1797,7 +2015,7 @@ require([
         const mine = ++turn, on = el("labelBtn").classList.contains("on");
         if (!on || !(view.scale < CONFIG.fieldLabelsFollowCloserThan)) { near.removeAll(); return; }
         // look at a grid of spots on the screen, skipping the ones behind the panels
-        const cover = ["panel", "site", "sliderDiv"].map((id) => el(id).getBoundingClientRect()), home = view.container.getBoundingClientRect();
+        const cover = ["panel", "site", "sliderDiv", "player"].map((id) => el(id).getBoundingClientRect()), home = view.container.getBoundingClientRect();
         const spots = [], nx = 18, ny = 12;
         for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) {
           const x = (i + 0.5) / nx * view.width, y = (j + 0.5) / ny * view.height, px = x + home.left, py = y + home.top;
